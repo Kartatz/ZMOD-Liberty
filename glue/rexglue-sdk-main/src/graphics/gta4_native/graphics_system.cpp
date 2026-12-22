@@ -19,6 +19,7 @@
 #include "native_spirv_colorless.h"
 #include "native_spirv_ubo_constants.h"
 #include "native_spirv_ubo_shared.h"
+#include "native_spirv_ubo_cleanup.h"
 #include "native_spirv_constant_range.h"
 #include "native_fixed_state_hash.h"
 #include "native_cpu_profile_scope.h"
@@ -8591,11 +8592,13 @@ void Gta4NativeGraphicsSystem::RegisterShader(const RegisterShaderCommand& comma
       if (!REXCVAR_GET(gta4_native_ubo_constants) || !REXCVAR_GET(gta4_native_ubo_layout) ||
           !REXCVAR_GET(gta4_native_constant_align64) || spirv.empty()) return;
       const bool vertex = command.stage == ShaderStage::kVertex;
+      bool ubo_rewrites = false;
       auto rewritten = RewriteSpirvConstantBankToUbo(
           spirv, vertex ? 0 : 1, vertex ? kVertexConstantsSize / 16 : kPixelConstantsSize / 16,
           kDescriptorSetCount, vertex ? 0 : 1);
       if (rewritten && rewritten->rewritten_loads) {
         spirv = std::move(rewritten->words);
+        ubo_rewrites = true;
         ++ubo_rewritten_shaders_;
         ubo_rewritten_loads_ += rewritten->rewritten_loads;
       }
@@ -8604,8 +8607,13 @@ void Gta4NativeGraphicsSystem::RegisterShader(const RegisterShaderCommand& comma
             spirv, 2, uint32_t(sizeof(NativeSharedConstants) / 16), kDescriptorSetCount, 2);
         if (shared && shared->rewritten_loads) {
           spirv = std::move(shared->words);
+          ubo_rewrites = true;
           ubo_rewritten_loads_ += shared->rewritten_loads;
         }
+      }
+      if (ubo_rewrites) {
+        if (auto cleaned = CleanupSpirvAfterUboRewrite(spirv))
+          spirv = std::move(cleaned->words);
       }
     };
     if (REXCVAR_GET(gta4_native_dump_shaders)) {

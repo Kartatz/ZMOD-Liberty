@@ -88,7 +88,7 @@ layout(buffer_reference, buffer_reference_align = 8) readonly buffer uint64Point
 // The flattened BGRA8 LUT is identical on Vulkan and Metal (no sRGB decode).
 vec3 FusionLutTexel(uint64_t address, uvec3 p) {
   uint index = p.y * 1024u + p.z * 32u + p.x;
-  uint bgra = uintPointer(address + uint64_t(index) * 4u).value;
+  uint bgra = uintPointer(address + uint64_t(index * 4u)).value;
   return vec3((bgra >> 16u) & 255u, (bgra >> 8u) & 255u, bgra & 255u) / 255.0;
 }
 vec3 FusionToneMap(vec3 color) {

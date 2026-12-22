@@ -33,7 +33,8 @@ constexpr uint32_t Name = 5, MemberName = 6, Extension = 10, ExtInstImport = 11,
                    FunctionEnd = 56, Variable = 59, Load = 61, Store = 62, Decorate = 71,
                    MemberDecorate = 72, CompositeConstruct = 80, CompositeExtract = 81,
                    CopyObject = 83, SConvert = 114, UConvert = 113, Bitcast = 124, IAdd = 128,
-                   ISub = 130, IAddCarry = 149, LogicalOr = 166, Select = 169, IEqual = 170,
+                   ISub = 130, IMul = 132, IAddCarry = 149, UMulExtended = 151,
+                   LogicalOr = 166, Select = 169, IEqual = 170,
                    INotEqual = 171, UGreaterThanEqual = 174, LogicalAnd = 167, ShiftRightLogical = 194,
                    ShiftRightArithmetic = 195, ShiftLeftLogical = 196, BitwiseOr = 197,
                    BitwiseAnd = 199, ConvertUToPtr = 120, Line = 8, NoLine = 317, Label = 248;
@@ -309,6 +310,21 @@ inline bool Lower(const uint32_t* code, size_t word_count, std::vector<uint32_t>
           const uint32_t lo = extract(sum, 0), carry = extract(sum, 1);
           const uint32_t high = emit(op::IAdd, uint_type, {a1, b1});
           const uint32_t hi = emit(op::IAdd, uint_type, {high, carry});
+          result.push_back(Make(op::CompositeConstruct, {uvec2_type, res, lo, hi}));
+          break;
+        }
+        case op::IMul: {
+          const uint32_t a = inst.words[3], b = inst.words[4];
+          if (!values.count(a) || !values.count(b))
+            return fail("64-bit multiply of a non-64-bit value");
+          const uint32_t a0 = extract(a, 0), a1 = extract(a, 1);
+          const uint32_t b0 = extract(b, 0), b1 = extract(b, 1);
+          const uint32_t product = emit(op::UMulExtended, carry_struct, {a0, b0});
+          const uint32_t lo = extract(product, 0), hi0 = extract(product, 1);
+          const uint32_t cross0 = emit(op::IMul, uint_type, {a0, b1});
+          const uint32_t cross1 = emit(op::IMul, uint_type, {a1, b0});
+          const uint32_t hi_sum = emit(op::IAdd, uint_type, {hi0, cross0});
+          const uint32_t hi = emit(op::IAdd, uint_type, {hi_sum, cross1});
           result.push_back(Make(op::CompositeConstruct, {uvec2_type, res, lo, hi}));
           break;
         }

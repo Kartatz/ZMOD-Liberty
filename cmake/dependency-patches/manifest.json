@@ -65,7 +65,7 @@
       "path": "tools/XenosRecomp",
       "base_revision": "fb32631ee398e46f2a113d8f9103201dbaa000b4",
       "patch": "xenosrecomp.patch",
-      "sha256": "4d13e88f3906cc15526c40cb46c6f022f5f6244366164fa36c4aa88c1ff1fff1",
+      "sha256": "b31bff0ec558e2c27bd86dbb8b0033b6c723b9167471ba0015fd98369577e67e",
       "files": [
         {
           "path": "XenosRecomp/CMakeLists.txt",
@@ -95,7 +95,7 @@
         {
           "path": "XenosRecomp/shader_common.h",
           "before_sha256": "dbe3b1d4936734c18b54f9f035018638e87c1187edc5eec906e2320a5b4680e2",
-          "after_sha256": "c10eee4c3278200a078713c3436688a086f32e66ae6efa831c426229354e2550"
+          "after_sha256": "1d1d5467a72df21847ed5f0aa11b5b571c605bdbcd54d4fff0f447e541ab41c2"
         },
         {
           "path": "XenosRecomp/shader_recompiler.cpp",

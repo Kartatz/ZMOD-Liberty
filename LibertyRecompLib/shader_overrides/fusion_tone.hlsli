@@ -4,7 +4,7 @@
 #define LIBERTY_FUSION_TONE
 float3 FusionLutTexel(uint64_t address, uint3 p) {
   uint index = p.y * 1024u + p.z * 32u + p.x;
-  uint bgra = vk::RawBufferLoad<uint>(address + uint64_t(index) * 4u);
+  uint bgra = vk::RawBufferLoad<uint>(address + uint64_t(index * 4u));
   return float3((bgra >> 16u) & 255u, (bgra >> 8u) & 255u, bgra & 255u) / 255.0;
 }
 float3 FusionToneMap(float3 color) {

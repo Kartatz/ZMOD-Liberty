@@ -665,7 +665,7 @@ float4 tfetchR11G11B10(uint4 value)
 
 float4 swapFloats(uint swappedFloats, float4 value, uint semanticIndex)
 {
-    return (swappedFloats & (1ull << semanticIndex)) != 0 ? value.yxwz : value;
+    return (swappedFloats & (1u << semanticIndex)) != 0 ? value.yxwz : value;
 }
 
 float4 dst(float4 src0, float4 src1)

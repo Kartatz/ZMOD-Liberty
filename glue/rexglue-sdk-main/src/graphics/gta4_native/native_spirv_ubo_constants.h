@@ -138,6 +138,63 @@ inline std::optional<SpirvUboConstantsResult> RewriteSpirvConstantBankToUbo(
   const uint32_t array_type = bound++, struct_type = bound++, struct_pointer = bound++,
                  element_pointer = bound++, variable = bound++;
 
+  const auto constant_byte_offset = [&](const Address& address, uint64_t& bytes) {
+    if (address.zero) {
+      bytes = 0;
+      return true;
+    }
+    if (const auto constant = constants.find(address.offset_id);
+        constant != constants.end()) {
+      bytes = constant->second;
+      return true;
+    }
+    if (const auto source = uconvert_sources.find(address.offset_id);
+        source != uconvert_sources.end()) {
+      if (const auto constant = constants.find(source->second);
+          constant != constants.end()) {
+        bytes = constant->second;
+        return true;
+      }
+    }
+    return false;
+  };
+  struct IndexConstant {
+    uint32_t index;
+    uint32_t id;
+  };
+  std::vector<IndexConstant> index_constants;
+  std::unordered_map<uint32_t, uint32_t> index_constant_ids;
+  const auto index_constant = [&](uint32_t index) {
+    if (index == 0) return uint_zero;
+    if (const auto existing = index_constant_ids.find(index);
+        existing != index_constant_ids.end()) return existing->second;
+    const uint32_t id = bound++;
+    index_constant_ids.emplace(index, id);
+    index_constants.push_back({index, id});
+    return id;
+  };
+  std::unordered_map<uint32_t, uint32_t> load_index_constants;
+  std::unordered_set<uint32_t> skipped_constant_loads;
+  for (size_t i = 5; i < in.size();) {
+    const uint32_t count = in[i] >> 16;
+    const uint16_t op = uint16_t(in[i] & 0xFFFF);
+    const uint32_t* w = in.data() + i;
+    if (op == kOpLoad && count >= 4 && bank_pointer_values.count(w[3]) &&
+        w[1] == vec4_type) {
+      const Address& address = bank_pointer_values.at(w[3]);
+      uint64_t bytes = 0;
+      if (constant_byte_offset(address, bytes)) {
+        const uint64_t byte_index = bytes >> 4;
+        if ((bytes & 15u) == 0 && byte_index < register_count) {
+          load_index_constants[w[2]] = index_constant(uint32_t(byte_index));
+        } else {
+          skipped_constant_loads.insert(w[2]);
+        }
+      }
+    }
+    i += count;
+  }
+
   SpirvUboConstantsResult result;
   std::vector<uint32_t>& out = result.words;
   out.reserve(in.size() + in.size() / 8 + 64);
@@ -166,6 +223,8 @@ inline std::optional<SpirvUboConstantsResult> RewriteSpirvConstantBankToUbo(
       emit(kOpConstant, {uint_type, uint_four, 4});
       emit(kOpConstant, {uint_type, uint_length, register_count});
       emit(kOpConstant, {uint_type, uint_last, register_count - 1});
+      for (const IndexConstant& constant : index_constants)
+        emit(kOpConstant, {uint_type, constant.id, constant.index});
       emit(kOpTypeArray, {array_type, vec4_type, uint_length});
       emit(kOpTypeStruct, {struct_type, array_type});
       emit(kOpTypePointer, {struct_pointer, kStorageUniform, struct_type});
@@ -180,31 +239,31 @@ inline std::optional<SpirvUboConstantsResult> RewriteSpirvConstantBankToUbo(
       out.insert(out.end(), w + 1, w + count);
       out.push_back(variable);
     } else if (op == kOpLoad && count >= 4 && bank_pointer_values.count(w[3]) &&
-               w[1] == vec4_type) {
+               w[1] == vec4_type && !skipped_constant_loads.count(w[2])) {
       const Address& address = bank_pointer_values[w[3]];
-      uint32_t offset32 = 0;
-      bool constant_offset = false;
-      if (address.zero) {
-        offset32 = uint_zero;
-        constant_offset = true;
-      } else if (const auto source = uconvert_sources.find(address.offset_id);
-                 source != uconvert_sources.end()) {
-        offset32 = source->second;
-        constant_offset = constants.count(address.offset_id) || constants.count(offset32);
-      } else {
-        offset32 = bound++;
-        emit(kOpUConvert, {uint_type, offset32, address.offset_id});
-        constant_offset = constants.count(address.offset_id);
-      }
-      uint32_t index = bound++;
       const uint32_t pointer = bound++;
-      emit(kOpShiftRightLogical, {uint_type, index, offset32, uint_four});
-      if (!constant_offset && bool_type) {
-        const uint32_t in_range = bound++, clamped = bound++;
-        emit(kOpULessThan, {bool_type, in_range, index, uint_length});
-        emit(kOpSelect, {uint_type, clamped, in_range, index, uint_last});
-        index = clamped;
-        ++result.clamped_loads;
+      uint32_t index = 0;
+      if (const auto constant = load_index_constants.find(w[2]);
+          constant != load_index_constants.end()) {
+        index = constant->second;
+      } else {
+        uint32_t offset32 = 0;
+        if (const auto source = uconvert_sources.find(address.offset_id);
+            source != uconvert_sources.end()) {
+          offset32 = source->second;
+        } else {
+          offset32 = bound++;
+          emit(kOpUConvert, {uint_type, offset32, address.offset_id});
+        }
+        index = bound++;
+        emit(kOpShiftRightLogical, {uint_type, index, offset32, uint_four});
+        if (bool_type) {
+          const uint32_t in_range = bound++, clamped = bound++;
+          emit(kOpULessThan, {bool_type, in_range, index, uint_length});
+          emit(kOpSelect, {uint_type, clamped, in_range, index, uint_last});
+          index = clamped;
+          ++result.clamped_loads;
+        }
       }
       emit(kOpAccessChain, {element_pointer, pointer, variable, uint_zero, index});
       // Same result id and type, now from the uniform block (drop any

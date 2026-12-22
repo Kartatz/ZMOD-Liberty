@@ -691,7 +691,7 @@ float4 tfetchR11G11B10(uint4 value)
 
 float4 swapFloats(uint swappedFloats, float4 value, uint semanticIndex)
 {
-    return (swappedFloats & (1ull << semanticIndex)) != 0 ? value.yxwz : value;
+    return (swappedFloats & (1u << semanticIndex)) != 0 ? value.yxwz : value;
 }
 
 float4 dst(float4 src0, float4 src1)
@@ -1268,7 +1268,7 @@ PixelShaderOutput shaderMain(
 	const uint2 cloud_extent = vk::RawBufferLoad<uint2>(g_PushConstants.SharedConstants + 0x498, 8);
 	const uint2 cloud_pixel = uint2(input.iPos.xy);
 	if (cloud_address != 0 && all(cloud_pixel < cloud_extent))
-	  vk::RawBufferStore<float>(cloud_address + uint64_t(cloud_pixel.y * cloud_extent.x + cloud_pixel.x) * 4u, saturate(1.0 - r0.w));
+	  vk::RawBufferStore<float>(cloud_address + uint64_t((cloud_pixel.y * cloud_extent.x + cloud_pixel.x) * 4u), saturate(1.0 - r0.w));
 	r0.xyz = (float3)((r0.xyz * HDRExposure.xxx));
 	ps = max(-r1.y, -r1.y);
   r0.yzw = (fog_valid & 0xF0u) == 0xF0u ? r0.xyz : min(r0.xyz, HDRExposureClamp.xyz);
