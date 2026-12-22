@@ -16,6 +16,7 @@
 
 #include <rex/assert.h>
 #include <rex/audio/audio_system.h>
+#include <rex/audio/flags.h>
 #include <rex/audio/xma/decoder.h>
 #include <rex/kernel/xboxkrnl/private.h>
 #include <rex/logging.h>
@@ -339,6 +340,9 @@ u32 XMADisableContext_entry(mapped_void context_ptr, u32 wait) {
 }
 
 u32 XMABlockWhileInUse_entry(mapped_void context_ptr) {
+  if (REXCVAR_GET(audio_disable)) {
+    return 0;
+  }
   do {
     XMA_CONTEXT_DATA context(context_ptr);
     if (!context.input_buffer_0_valid && !context.input_buffer_1_valid) {

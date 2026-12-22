@@ -17,6 +17,7 @@
 #endif
 #include <bit>
 
+#include <rex/audio/flags.h>
 #include <rex/audio/xma/context.h>
 #include <rex/audio/handoff_trace.h>
 #include <rex/audio/xma/decoder.h>
@@ -177,6 +178,11 @@ void XmaDecoder::WorkerThreadMain() {
         ready &= ~bit;
         const uint32_t context_index = word_index * kContextsPerKickRegister + bit_index;
         XmaContext& context = contexts_[context_index];
+        if (REXCVAR_GET(audio_disable)) {
+          context.set_is_enabled(false);
+          context.SignalWorkDone();
+          continue;
+        }
         diagnostics::gta4_transition::Record(
             diagnostics::gta4_transition::EventSource::kXma,
             diagnostics::gta4_transition::EventType::kXmaContextBegin, 0, 0,

@@ -39,6 +39,10 @@
 #include <pthread/qos.h>
 #endif
 
+REXCVAR_DEFINE_BOOL(audio_disable, false, "Audio",
+                    "Disable guest audio processing, XMA decoding, and audio output")
+    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
+
 // Each guest audio block is 256 samples (~5.3 ms at 48 kHz) and the queue
 // runs full, so the depth is the audio latency: 64 blocks lagged ~340 ms
 // behind the picture on Android. 32 (~170 ms) removes the noticeable delay;
@@ -96,6 +100,9 @@ AudioSystem::~AudioSystem() {
 }
 
 X_STATUS AudioSystem::Setup(system::KernelState* kernel_state) {
+  if (REXCVAR_GET(audio_disable)) {
+    REXAPU_WARN("audio: processing, decoding, and output are disabled");
+  }
   handoff::Initialize();
   X_STATUS result = xma_decoder_->Setup(kernel_state);
   if (result) {
@@ -171,6 +178,10 @@ void AudioSystem::WorkerThreadMain() {
         pause_fence_.Signal();
         thread::Wait(resume_event_.get(), false);
       }
+      continue;
+    }
+
+    if (REXCVAR_GET(audio_disable)) {
       continue;
     }
 
