@@ -1,7 +1,7 @@
 // Profile-guided optimization, recording build only (LIBERTY_ANDROID_PGO=generate).
 // Android never runs atexit for an app process, so the counters are written
-// from a background thread every minute; each write replaces the file with
-// the cumulative counters of this process. The .gcda (GCC) or .profraw
+// from a background thread on a fixed interval; each write replaces the file
+// with the cumulative counters of this process. The .gcda (GCC) or .profraw
 // (Clang) files land in Download/ZMOD-PGO (or Android/data/com.libertyrecomp/
 // files/pgo); see os/android/pgo/README.md.
 #if defined(LIBERTY_PGO_GENERATE)
@@ -35,10 +35,12 @@ extern "C" void __llvm_profile_set_filename(const char*);
 
 namespace {
 
+constexpr std::chrono::seconds kPgoDumpInterval{LIBERTY_PGO_GCOV ? 600 : 60};
+
 struct PgoDumper {
   PgoDumper() {
     std::thread([] {
-      std::this_thread::sleep_for(std::chrono::seconds(60));
+      std::this_thread::sleep_for(kPgoDumpInterval);
       std::string directory = LIBERTY_PGO_GCOV_DIR;
       mkdir(directory.c_str(), 0775);
       if (access(directory.c_str(), W_OK) != 0) {
@@ -57,7 +59,7 @@ struct PgoDumper {
       setenv("GCOV_PREFIX_STRIP", strip_text.c_str(), 1);
       __android_log_print(ANDROID_LOG_WARN, "LibertyRecomp", "pgo: writing gcda to %s", directory.c_str());
       for (bool first = true;; first = false) {
-        if (!first) std::this_thread::sleep_for(std::chrono::seconds(60));
+        if (!first) std::this_thread::sleep_for(kPgoDumpInterval);
         __gcov_dump();
         __gcov_reset();
         __android_log_print(ANDROID_LOG_WARN, "LibertyRecomp", "pgo: profile written");
@@ -67,7 +69,7 @@ struct PgoDumper {
       __llvm_profile_set_filename(pattern.c_str());
       __android_log_print(ANDROID_LOG_WARN, "LibertyRecomp", "pgo: writing %s", pattern.c_str());
       for (bool first = true;; first = false) {
-        if (!first) std::this_thread::sleep_for(std::chrono::seconds(60));
+        if (!first) std::this_thread::sleep_for(kPgoDumpInterval);
         const int result = __llvm_profile_write_file();
         __android_log_print(ANDROID_LOG_WARN, "LibertyRecomp", "pgo: profile written (%d)", result);
       }

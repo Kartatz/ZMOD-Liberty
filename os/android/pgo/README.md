@@ -31,9 +31,11 @@ Install it over your normal build (same signing key, saves stay) and play for
 - walking among pedestrians
 - a few missions or cutscenes, a shootout, the phone, the pause menu
 
-Leave the game running in gameplay for at least a minute at the end. The
-recording is written every 60 seconds (logcat: `pgo: profile written`; GCC
-also logs `pgo: writing gcda to <directory>`).
+Leave the game running in gameplay for at least 10 minutes at the end, or
+until logcat shows `pgo: profile written`. The
+GCC recording is written every 10 minutes; Clang remains every 60 seconds
+(logcat: `pgo: profile written`; GCC also logs `pgo: writing gcda to
+<directory>`).
 
 ## 3. Collect the files
 
