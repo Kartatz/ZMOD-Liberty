@@ -53,12 +53,11 @@ android {
         // 28: ASharedMemory (26) for guest memory and AAudio (27) for audio.
         minSdk        = 29
         targetSdk     = 35
-        // Higher than every earlier build (upstream 0.5.9.3 and Mali alpha 1.4 are 18),
+        // Higher than every earlier build (upstream 0.5.9.3 and Mali alpha 1.5.1 are 20),
         // so it installs as an update over either.
-        versionCode   = 20
-        // Shown as e.g. 0.5.9.3-mali-alpha-1.5. The workflow reads both the
-        // base version and versionSuffix to name the APK.
-        val versionSuffix = "-alpha-1.5.1"
+        versionCode   = 21
+        // Shown as e.g. 0.5.9.3-mali-alpha-1.5.1-g68-gcc.
+        val versionSuffix = "-alpha-1.5.1-g68-gcc"
         versionName   = "0.5.9.3" + (if (libertyGpu == "mali") "-mali" else "") + versionSuffix
 
         // Read by DriverBridge.defaultMode(): the driver used when driver.txt

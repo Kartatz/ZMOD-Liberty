@@ -340,14 +340,18 @@ if(REXGLUE_USE_VULKAN)
         option(LIBERTY_ANDROID_RENDERER_THINLTO "ThinLTO for the native renderer on Android" ON)
         if(LIBERTY_ANDROID_RENDERER_THINLTO)
             target_compile_options(rexgpu-gta4-native PRIVATE -flto=thin)
-            target_link_options(rexgpu-gta4-native PRIVATE -flto=thin "-Wl,--thinlto-jobs=8"
-                "-Wl,--thinlto-cache-dir=${CMAKE_BINARY_DIR}/thinlto-cache-renderer")
+            if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+                target_link_options(rexgpu-gta4-native PRIVATE -flto=thin "-Wl,--thinlto-jobs=8"
+                    "-Wl,--thinlto-cache-dir=${CMAKE_BINARY_DIR}/thinlto-cache-renderer")
+            else()
+                target_link_options(rexgpu-gta4-native PRIVATE -flto=thin)
+            endif()
         endif()
     endif()
     # The function order libmain uses (gta4-recomp/CMakeLists.txt).
     if(ANDROID)
         set(_renderer_symbol_order "${CMAKE_CURRENT_SOURCE_DIR}/../../gta4-recomp/android_symbol_order.txt")
-        if(EXISTS "${_renderer_symbol_order}")
+        if(EXISTS "${_renderer_symbol_order}" AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
             target_link_options(rexgpu-gta4-native PRIVATE
                 "-Wl,--symbol-ordering-file=${_renderer_symbol_order}"
                 "-Wl,--no-warn-symbol-ordering")
@@ -358,14 +362,42 @@ if(REXGLUE_USE_VULKAN)
     # files/pgo/rexgpu-*.profraw, a .profdata path optimizes with it.
     if(ANDROID AND LIBERTY_ANDROID_PGO)
         target_sources(rexgpu-gta4-native PRIVATE gta4_native/android_pgo_dump.cpp)
+        set(LIBERTY_ANDROID_PGO_GCOV_DIR "/storage/emulated/0/Download/ZMOD-PGO")
         if(LIBERTY_ANDROID_PGO STREQUAL "generate")
-            target_compile_options(rexgpu-gta4-native PRIVATE -fprofile-generate)
-            target_link_options(rexgpu-gta4-native PRIVATE -fprofile-generate)
+            if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+                target_compile_options(rexgpu-gta4-native PRIVATE -fprofile-generate)
+                target_link_options(rexgpu-gta4-native PRIVATE -fprofile-generate)
+            else()
+                target_compile_options(rexgpu-gta4-native PRIVATE
+                    "-fprofile-generate=${LIBERTY_ANDROID_PGO_GCOV_DIR}"
+                    "-fprofile-prefix-path=${CMAKE_BINARY_DIR}"
+                    -fprofile-update=atomic)
+                target_link_options(rexgpu-gta4-native PRIVATE
+                    "-fprofile-generate=${LIBERTY_ANDROID_PGO_GCOV_DIR}"
+                    "-fprofile-prefix-path=${CMAKE_BINARY_DIR}")
+                target_compile_definitions(rexgpu-gta4-native PRIVATE
+                    "LIBERTY_PGO_GCOV_DIR=\"${LIBERTY_ANDROID_PGO_GCOV_DIR}\"")
+            endif()
             target_compile_definitions(rexgpu-gta4-native PRIVATE LIBERTY_PGO_GENERATE=1)
         else()
-            target_compile_options(rexgpu-gta4-native PRIVATE "-fprofile-use=${LIBERTY_ANDROID_PGO}"
-                -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date)
-            target_link_options(rexgpu-gta4-native PRIVATE "-fprofile-use=${LIBERTY_ANDROID_PGO}")
+            if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+                target_compile_options(rexgpu-gta4-native PRIVATE "-fprofile-use=${LIBERTY_ANDROID_PGO}"
+                    -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date)
+                target_link_options(rexgpu-gta4-native PRIVATE "-fprofile-use=${LIBERTY_ANDROID_PGO}")
+            else()
+                target_compile_options(rexgpu-gta4-native PRIVATE
+                    "-fprofile-use=${LIBERTY_ANDROID_PGO}"
+                    "-fprofile-prefix-path=${CMAKE_BINARY_DIR}"
+                    -fprofile-correction
+                    -Wno-missing-profile
+                    -Wno-error=coverage-mismatch)
+                target_link_options(rexgpu-gta4-native PRIVATE
+                    "-fprofile-use=${LIBERTY_ANDROID_PGO}"
+                    "-fprofile-prefix-path=${CMAKE_BINARY_DIR}"
+                    -fprofile-correction
+                    -Wno-missing-profile
+                    -Wno-error=coverage-mismatch)
+            endif()
         endif()
     endif()
     include("${LIBERTY_RECOMP_WORKSPACE_ROOT}/tools/vulkan/VulkanShaderArchive.cmake")

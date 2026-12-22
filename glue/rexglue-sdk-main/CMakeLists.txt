@@ -92,11 +92,11 @@ endif()
 
 # Enforce the Clang family. CMake reports Apple's supported Clang toolchain as
 # AppleClang even when the configured compiler executable is clang++.
-if(NOT CMAKE_CXX_COMPILER_ID MATCHES "^(Apple)?Clang$")
-    message(FATAL_ERROR "ReXGlue requires Clang compiler. Please set CMAKE_CXX_COMPILER to clang++")
+if(NOT CMAKE_CXX_COMPILER_ID MATCHES "^(Apple)?Clang$" AND NOT CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    message(FATAL_ERROR "ReXGlue requires Clang or GCC. Please set CMAKE_CXX_COMPILER to clang++ or g++")
 endif()
 
-if(CMAKE_CXX_COMPILER_VERSION VERSION_LESS "18.0")
+if(CMAKE_CXX_COMPILER_ID MATCHES "^(Apple)?Clang$" AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS "18.0")
     message(FATAL_ERROR "ReXGlue requires Clang 18 or newer (found ${CMAKE_CXX_COMPILER_VERSION})")
 endif()
 

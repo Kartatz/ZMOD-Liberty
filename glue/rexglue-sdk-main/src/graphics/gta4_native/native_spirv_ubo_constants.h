@@ -60,6 +60,7 @@ inline std::optional<SpirvUboConstantsResult> RewriteSpirvConstantBankToUbo(
   struct Address {
     uint32_t offset_id;  // 64-bit offset value
     uint32_t offset32;   // 32-bit source when the offset is a UConvert, else 0
+    bool zero = false;   // direct cast of the bank base (offset 0)
   };
   std::unordered_map<uint32_t, Address> addresses;
   std::unordered_set<uint32_t> psb_vec4_pointer_types;
@@ -117,8 +118,11 @@ inline std::optional<SpirvUboConstantsResult> RewriteSpirvConstantBankToUbo(
       case kOpBitcast:
       case kOpConvertUToPtr:
         if (psb_vec4_pointer_types.count(w[1])) {
-          const auto address = addresses.find(w[3]);
-          if (address != addresses.end()) bank_pointer_values[w[2]] = address->second;
+          if (bank_bases.count(w[3])) {
+            bank_pointer_values[w[2]] = {0, 0, true};
+          } else if (const auto address = addresses.find(w[3]); address != addresses.end()) {
+            bank_pointer_values[w[2]] = address->second;
+          }
         }
         break;
       default:
@@ -179,18 +183,22 @@ inline std::optional<SpirvUboConstantsResult> RewriteSpirvConstantBankToUbo(
                w[1] == vec4_type) {
       const Address& address = bank_pointer_values[w[3]];
       uint32_t offset32 = 0;
-      if (const auto source = uconvert_sources.find(address.offset_id);
-          source != uconvert_sources.end()) {
+      bool constant_offset = false;
+      if (address.zero) {
+        offset32 = uint_zero;
+        constant_offset = true;
+      } else if (const auto source = uconvert_sources.find(address.offset_id);
+                 source != uconvert_sources.end()) {
         offset32 = source->second;
+        constant_offset = constants.count(address.offset_id) || constants.count(offset32);
       } else {
         offset32 = bound++;
         emit(kOpUConvert, {uint_type, offset32, address.offset_id});
+        constant_offset = constants.count(address.offset_id);
       }
       uint32_t index = bound++;
       const uint32_t pointer = bound++;
       emit(kOpShiftRightLogical, {uint_type, index, offset32, uint_four});
-      const bool constant_offset =
-          constants.count(address.offset_id) || constants.count(offset32);
       if (!constant_offset && bool_type) {
         const uint32_t in_range = bound++, clamped = bound++;
         emit(kOpULessThan, {bool_type, in_range, index, uint_length});

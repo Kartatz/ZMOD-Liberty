@@ -383,18 +383,24 @@ elseif(ANDROID)
     set(LIBERTY_ANDROID_SYMBOL_ORDER "${CMAKE_CURRENT_SOURCE_DIR}/android_symbol_order.txt"
         CACHE FILEPATH "lld symbol ordering file for Android (empty: off)")
     if(LIBERTY_ANDROID_SYMBOL_ORDER AND EXISTS "${LIBERTY_ANDROID_SYMBOL_ORDER}")
-        target_link_options(LibertyRecomp PRIVATE
-            "-Wl,--symbol-ordering-file=${LIBERTY_ANDROID_SYMBOL_ORDER}"
-            "-Wl,--no-warn-symbol-ordering")
-        set_property(TARGET LibertyRecomp APPEND PROPERTY LINK_DEPENDS "${LIBERTY_ANDROID_SYMBOL_ORDER}")
+        if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+            target_link_options(LibertyRecomp PRIVATE
+                "-Wl,--symbol-ordering-file=${LIBERTY_ANDROID_SYMBOL_ORDER}"
+                "-Wl,--no-warn-symbol-ordering")
+            set_property(TARGET LibertyRecomp APPEND PROPERTY LINK_DEPENDS "${LIBERTY_ANDROID_SYMBOL_ORDER}")
+        endif()
     endif()
     # -O3 for the recompiled game (nfsmw-android builds its game code so).
     target_compile_options(LibertyRecomp PRIVATE $<$<CONFIG:RELWITHDEBINFO>:-O3>)
     option(LIBERTY_ANDROID_THINLTO "ThinLTO for libmain on Android" ON)
     if(LIBERTY_ANDROID_THINLTO)
         target_compile_options(LibertyRecomp PRIVATE -flto=thin)
-        target_link_options(LibertyRecomp PRIVATE -flto=thin "-Wl,--thinlto-jobs=8"
-            "-Wl,--thinlto-cache-dir=${CMAKE_BINARY_DIR}/thinlto-cache")
+        if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+            target_link_options(LibertyRecomp PRIVATE -flto=thin "-Wl,--thinlto-jobs=8"
+                "-Wl,--thinlto-cache-dir=${CMAKE_BINARY_DIR}/thinlto-cache")
+        else()
+            target_link_options(LibertyRecomp PRIVATE -flto=thin)
+        endif()
     endif()
     # Profile-guided optimization: "generate" builds the recording libmain
     # (counters written to files/pgo every minute); a path to a merged
@@ -437,15 +443,43 @@ elseif(ANDROID)
         target_compile_definitions(LibertyRecomp PRIVATE REX_FUSED_VMADDFP=1)
     endif()
 
+    set(LIBERTY_ANDROID_PGO_GCOV_DIR "/storage/emulated/0/Download/ZMOD-PGO")
     if(LIBERTY_ANDROID_PGO STREQUAL "generate")
-        target_compile_options(LibertyRecomp PRIVATE -fprofile-generate)
-        target_link_options(LibertyRecomp PRIVATE -fprofile-generate)
+        if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+            target_compile_options(LibertyRecomp PRIVATE -fprofile-generate)
+            target_link_options(LibertyRecomp PRIVATE -fprofile-generate)
+        else()
+            target_compile_options(LibertyRecomp PRIVATE
+                "-fprofile-generate=${LIBERTY_ANDROID_PGO_GCOV_DIR}"
+                "-fprofile-prefix-path=${CMAKE_BINARY_DIR}"
+                -fprofile-update=atomic)
+            target_link_options(LibertyRecomp PRIVATE
+                "-fprofile-generate=${LIBERTY_ANDROID_PGO_GCOV_DIR}"
+                "-fprofile-prefix-path=${CMAKE_BINARY_DIR}")
+            target_compile_definitions(LibertyRecomp PRIVATE
+                "LIBERTY_PGO_GCOV_DIR=\"${LIBERTY_ANDROID_PGO_GCOV_DIR}\"")
+        endif()
         target_compile_definitions(LibertyRecomp PRIVATE LIBERTY_PGO_GENERATE=1)
     elseif(LIBERTY_ANDROID_PGO)
-        target_compile_options(LibertyRecomp PRIVATE "-fprofile-use=${LIBERTY_ANDROID_PGO}"
-            -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date
-            -Wno-backend-plugin)
-        target_link_options(LibertyRecomp PRIVATE "-fprofile-use=${LIBERTY_ANDROID_PGO}")
+        if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+            target_compile_options(LibertyRecomp PRIVATE "-fprofile-use=${LIBERTY_ANDROID_PGO}"
+                -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date
+                -Wno-backend-plugin)
+            target_link_options(LibertyRecomp PRIVATE "-fprofile-use=${LIBERTY_ANDROID_PGO}")
+        else()
+            target_compile_options(LibertyRecomp PRIVATE
+                "-fprofile-use=${LIBERTY_ANDROID_PGO}"
+                "-fprofile-prefix-path=${CMAKE_BINARY_DIR}"
+                -fprofile-correction
+                -Wno-missing-profile
+                -Wno-error=coverage-mismatch)
+            target_link_options(LibertyRecomp PRIVATE
+                "-fprofile-use=${LIBERTY_ANDROID_PGO}"
+                "-fprofile-prefix-path=${CMAKE_BINARY_DIR}"
+                -fprofile-correction
+                -Wno-missing-profile
+                -Wno-error=coverage-mismatch)
+        endif()
     endif()
 else()
     add_library(gta4_recomp INTERFACE)

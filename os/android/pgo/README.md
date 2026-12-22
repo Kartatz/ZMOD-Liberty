@@ -9,7 +9,14 @@ This folder holds the recordings. A `pgo: use` build merges everything here.
 
 ## 1. Build the recording APK
 
-GitHub → **Actions** → **Android APK** → **Run workflow**, set **pgo** to
+With the GCC cross-toolchain:
+
+```sh
+LIBERTY_TOOLCHAIN=gcc LIBERTY_PGO=generate STRIP=1 bash os/android/scripts/build_native.sh
+LIBERTY_GPU=mali bash os/android/scripts/build_apk.sh debug
+```
+
+On GitHub: **Actions** → **Android APK** → **Run workflow**, set **pgo** to
 `generate`. The artifact is called `ZMOD-Liberty-...-pgo-recording.apk`.
 
 The recording build is slower than a normal one (every branch is counted).
@@ -25,7 +32,8 @@ Install it over your normal build (same signing key, saves stay) and play for
 - a few missions or cutscenes, a shootout, the phone, the pause menu
 
 Leave the game running in gameplay for at least a minute at the end. The
-recording is written every 60 seconds (logcat: `pgo: profile written`).
+recording is written every 60 seconds (logcat: `pgo: profile written`; GCC
+also logs `pgo: writing gcda to <directory>`).
 
 ## 3. Collect the files
 
@@ -33,23 +41,42 @@ They are in **Download/ZMOD-PGO** (or in
 `Android/data/com.libertyrecomp/files/pgo` when the app has no "All files
 access"):
 
-- `libmain-<number>.profraw` (the game)
-- `rexgpu-<number>.profraw` (the renderer)
+- **GCC:** `.gcda` files for each compiled object of `libmain.so` and
+  `librexgpu-gta4-native.so`. The names encode the build path and object
+  (`glue#gta4-recomp#CMakeFiles#LibertyRecomp.dir#...gcda`); keep the files
+  flat, do not rename them. GCC's libgcov adds each session into the existing
+  files, so a normal recording is one set that grows while you play.
+- **Clang:** `libmain-<number>.profraw` and `rexgpu-<number>.profraw`, a new
+  pair for each session.
 
-Each game session makes a new pair. Keep all of them; more sessions give a
-better profile. Zip them (GitHub's web upload takes files up to 25 MB, and the
-zip is much smaller).
+Keep all of them; more sessions give a better profile. Zip them (GitHub's web
+upload takes files up to 25 MB, and the zip is much smaller). If several zips
+contain the same `.gcda` names, the GCC build merges them with `gcov-tool`.
 
 ## 4. Upload and build the optimized APK
 
-Upload the `.zip` (or the `.profraw` files) into this folder, `os/android/pgo/`.
-Then **Run workflow** with **pgo** = `use`. The build merges the recordings with
-the NDK's `llvm-profdata` and names the APK `...-pgo.apk`.
+Upload the `.zip` (or the `.gcda` / `.profraw` files) into this folder,
+`os/android/pgo/`. Then either run **Run workflow** with **pgo** = `use`, or
+build locally:
+
+```sh
+LIBERTY_TOOLCHAIN=gcc LIBERTY_PGO=use STRIP=1 bash os/android/scripts/build_native.sh
+LIBERTY_GPU=mali bash os/android/scripts/build_apk.sh debug
+```
+
+For GCC the script gathers the `.gcda` files (merging duplicates with the
+cross `gcov-tool`) into `out/pgo/liberty-<hash>/`; `libmain` and the renderer
+are compiled with `-fprofile-use=<that directory>` and
+`-fprofile-prefix-path=<build directory>` so the flat profile names match the
+build's object paths. Clang still merges `.profraw` with `llvm-profdata`.
+The APK is named `...-pgo.apk` by the workflow.
 
 ## Notes
 
 - The files contain only function counters, nothing about you or your phone.
-- After code changes the profile stays usable: functions that changed are just
-  built without it. Record again after big updates.
+- After code changes the profile stays usable for changed objects only if the
+  object paths and profile layout still match; functions that changed are
+  built without profile feedback. Re-record after big updates or compiler
+  changes.
 - Compare a normal and a `-pgo` APK with the overlay's "1% / 0.1% lows" and
   the `title-fps` log line, on the same route, before deciding to ship it.

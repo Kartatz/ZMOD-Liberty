@@ -4,6 +4,17 @@
 # Written for Git Bash on Windows; every path can be overridden from outside.
 
 _scripts_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+# Git Bash's cygpath is a no-op on Linux/macOS: paths are already POSIX.
+if ! command -v cygpath >/dev/null 2>&1; then
+  cygpath() {
+    case "${1:-}" in
+      -m|-u|-w) shift ;;
+    esac
+    printf '%s\n' "$*"
+  }
+fi
+
 export APP_DIR="$(cd "$_scripts_dir/.." && pwd)"
 export REPO="$(cd "$APP_DIR/../.." && pwd)"
 
@@ -33,7 +44,12 @@ case "$BUILD_TYPE" in
   Release) _build_suffix=-release ;;
   *)       _build_suffix= ;;
 esac
-export BUILD_DIR="${BUILD_DIR:-$REPO/out/build/android-arm64$_build_suffix}"
+export LIBERTY_TOOLCHAIN="${LIBERTY_TOOLCHAIN:-ndk}"
+case "$LIBERTY_TOOLCHAIN" in
+  gcc) _toolchain_suffix=-gcc ;;
+  *)   _toolchain_suffix= ;;
+esac
+export BUILD_DIR="${BUILD_DIR:-$REPO/out/build/android-arm64$_toolchain_suffix$_build_suffix}"
 # rexglue writes every binary of the build here (REX_PLATFORM linux-arm64).
 export REX_OUT_DIR="$REPO/glue/rexglue-sdk-main/out/linux-arm64"
 export JNILIBS="$APP_DIR/app/src/main/jniLibs/arm64-v8a"
@@ -51,7 +67,7 @@ export PATH="$JAVA_HOME/bin:$ANDROID_HOME/platform-tools:$PATH"
 
 # Whichever single device is attached, unless SERIAL is set.
 if [ -z "${SERIAL:-}" ]; then
-  _ready=$(adb devices 2>/dev/null | awk 'NR>1 && $2=="device" {print $1}')
+  _ready=$(adb devices 2>/dev/null | awk 'NR>1 && $2=="device" {print $1}' || true)
   if [ "$(printf '%s\n' "$_ready" | grep -c .)" = "1" ]; then
     SERIAL="$_ready"
   fi

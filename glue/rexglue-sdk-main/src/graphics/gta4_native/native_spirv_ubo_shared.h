@@ -116,9 +116,13 @@ inline std::optional<SpirvUboSharedResult> RewriteSpirvSharedConstantsToUbo(
       case kOpBitcast:
       case kOpConvertUToPtr: {
         const auto pointee = psb_pointee.find(w[1]);
-        const auto address = addresses.find(w[3]);
-        if (pointee != psb_pointee.end() && address != addresses.end())
-          pointers[w[2]] = {uint32_t(address->second), pointee->second};
+        if (pointee != psb_pointee.end()) {
+          if (const auto address = addresses.find(w[3]); address != addresses.end()) {
+            pointers[w[2]] = {uint32_t(address->second), pointee->second};
+          } else if (bank_bases.count(w[3])) {
+            pointers[w[2]] = {0, pointee->second};
+          }
+        }
         break;
       }
       default:

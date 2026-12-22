@@ -1,7 +1,8 @@
 #!/bin/bash
 # Configure (once), build and stage the native side for the APK:
 #   jniLibs/arm64-v8a  libmain.so, librexruntime*.so, librexgpu-*.so,
-#                      libSDL3*.so, libc++_shared.so
+#                      libSDL3*.so, and the C++ runtime (libc++_shared.so, or
+#                      libegcc.so/libestdc++.so for GCC)
 #   assets/Resources   fonts, button prompts and the RPF key
 #
 # usage: build_native.sh [jobs]      (default: number of CPUs - 2)
@@ -10,6 +11,36 @@ set -euo pipefail
 JOBS="${1:-$(( $(nproc) > 3 ? $(nproc) - 2 : 1 ))}"
 
 [ -d "$ANDROID_NDK" ] || { echo "no NDK at $ANDROID_NDK"; exit 1; }
+
+# LIBERTY_TOOLCHAIN selects the native compiler: ndk (default, Clang from the
+# Android NDK) or gcc (android-gcc-cross). LIBERTY_GCC_ROOT overrides the GCC
+# toolchain location.
+export LIBERTY_TOOLCHAIN="${LIBERTY_TOOLCHAIN:-ndk}"
+case "$LIBERTY_TOOLCHAIN" in
+  ndk)
+    TOOLCHAIN_ARGS=(
+      -DCMAKE_TOOLCHAIN_FILE="$REPO/toolchains/android.cmake"
+      -DANDROID_NDK="$ANDROID_NDK"
+      -DANDROID_ABI=arm64-v8a
+      -DANDROID_PLATFORM=android-28
+      -DANDROID_STL=c++_shared
+    )
+    ;;
+  gcc)
+    GCC_ROOT="${LIBERTY_GCC_ROOT:-$HOME/toolchains/android-gcc-cross}"
+    GCC_TOOLCHAIN_FILE="${LIBERTY_GCC_TOOLCHAIN_FILE:-$GCC_ROOT/build/cmake/aarch64-unknown-linux-android28.cmake}"
+    GCC_LIBDIR="$GCC_ROOT/aarch64-unknown-linux-android/lib"
+    GCOV_TOOL="${LIBERTY_GCOV_TOOL:-$GCC_ROOT/bin/aarch64-unknown-linux-android-gcov-tool}"
+    [ -f "$GCC_TOOLCHAIN_FILE" ] || { echo "no GCC toolchain file at $GCC_TOOLCHAIN_FILE"; exit 1; }
+    [ -f "$GCC_LIBDIR/libegcc.so" ] || { echo "no GCC runtime at $GCC_LIBDIR"; exit 1; }
+    export PINO_HOME="$GCC_ROOT"
+    export PINO_STATIC_RUNTIME="${PINO_STATIC_RUNTIME:-true}"
+    TOOLCHAIN_ARGS=(
+      -DCMAKE_TOOLCHAIN_FILE="$GCC_TOOLCHAIN_FILE"
+    )
+    ;;
+  *) echo "unknown LIBERTY_TOOLCHAIN '$LIBERTY_TOOLCHAIN' (use ndk or gcc)"; exit 1 ;;
+esac
 
 python "$APP_DIR/scripts/materialize_symlinks.py"
 "$APP_DIR/scripts/setup_host_tools.sh"
@@ -30,43 +61,112 @@ case "${LIBERTY_CPU:-compatible}" in
   compatible) CPU_TARGET="-march=armv8.2-a -mtune=cortex-a720" ;;
   *) echo "unknown LIBERTY_CPU '$LIBERTY_CPU' (use compatible or armv9)"; exit 1 ;;
 esac
-CPU_FLAGS="$CPU_TARGET -fno-emulated-tls"
+CPU_FLAGS="$CPU_TARGET"
+if [ "$LIBERTY_TOOLCHAIN" = ndk ]; then
+  CPU_FLAGS="$CPU_FLAGS -fno-emulated-tls"
+fi
 echo "== CPU target: ${LIBERTY_CPU:-compatible} ($CPU_FLAGS)"
+
+case "$(uname -s)" in
+  MINGW*|MSYS*|CYGWIN*)
+    HOST_SPIRV_VAL="$ANDROID_NDK/shader-tools/windows-x86_64/spirv-val.exe"
+    HOST_GLSLANG_VALIDATOR="$REPO/out/host-tools/glslang/bin/glslangValidator.exe"
+    HOST_DXC_LIBRARY_PATH="$REPO/out/host-tools/dxc/bin/x64"
+    ;;
+  *)
+    HOST_SPIRV_VAL="$ANDROID_NDK/shader-tools/linux-x86_64/spirv-val"
+    HOST_GLSLANG_VALIDATOR="$REPO/out/host-tools/glslang/bin/glslangValidator"
+    HOST_DXC_LIBRARY_PATH="$REPO/out/host-tools/dxc/lib"
+    ;;
+esac
+hostpath() { cygpath -m "$1" 2>/dev/null || printf '%s\n' "$1"; }
 
 # Profile-guided optimization (ZMOD Liberty, Phase 2), LIBERTY_PGO:
 #   off (default)  normal build
-#   generate       recording build: the game writes .profraw files every minute
-#                  (os/android/pgo/README.md says where and what to do)
-#   use            merges the recordings in os/android/pgo (.profraw files, or
-#                  .zip files holding them) with the NDK's llvm-profdata and
-#                  builds libmain and the renderer optimized with them
+#   generate       recording build: the game writes .profraw (Clang) or .gcda
+#                  (GCC) files every minute (os/android/pgo/README.md says
+#                  where and what to do)
+#   use            merges the recordings in os/android/pgo (.profraw/.gcda
+#                  files, or .zip files holding them) with llvm-profdata or
+#                  gcov-tool and builds libmain and the renderer optimized
+#                  with them
 case "${LIBERTY_PGO:-off}" in
   off) PGO_VALUE="" ;;
   generate) PGO_VALUE="generate" ;;
   use)
     PGO_IN="$APP_DIR/pgo"
     PGO_WORK="$REPO/out/pgo"
-    rm -rf "$PGO_WORK/raw" && mkdir -p "$PGO_WORK/raw"
+    rm -rf "$PGO_WORK" && mkdir -p "$PGO_WORK/raw"
     shopt -s nullglob
-    for archive in "$PGO_IN"/*.zip; do
-      python -m zipfile -e "$(cygpath -m "$archive" 2>/dev/null || echo "$archive")" \
-        "$(cygpath -m "$PGO_WORK/raw" 2>/dev/null || echo "$PGO_WORK/raw")"
-    done
-    raws=("$PGO_IN"/*.profraw)
-    while IFS= read -r -d '' found; do raws+=("$found"); done \
-      < <(find "$PGO_WORK/raw" -name '*.profraw' -print0)
-    shopt -u nullglob
-    [ ${#raws[@]} -gt 0 ] || { echo "!! LIBERTY_PGO=use, but os/android/pgo has no .profraw or .zip files"; exit 1; }
-    echo "== PGO: merging ${#raws[@]} recording(s)"
-    "$NDK_BIN/llvm-profdata" merge -o "$PGO_WORK/merged.profdata" "${raws[@]}" \
-      || { echo "!! llvm-profdata merge failed"; exit 1; }
-    # The file name carries the profile's hash: a new profile changes the
-    # compile flags, so every object is rebuilt with it (clang does not track
-    # the .profdata file as a dependency).
-    PGO_HASH="$(sha1sum "$PGO_WORK/merged.profdata" | cut -c1-12)"
-    PGO_FILE="$PGO_WORK/liberty-$PGO_HASH.profdata"
-    mv -f "$PGO_WORK/merged.profdata" "$PGO_FILE"
-    PGO_VALUE="$(cygpath -m "$PGO_FILE" 2>/dev/null || echo "$PGO_FILE")"
+    if [ "$LIBERTY_TOOLCHAIN" = gcc ]; then
+      [ -x "$GCOV_TOOL" ] || { echo "!! no gcov-tool at $GCOV_TOOL"; exit 1; }
+      mkdir -p "$PGO_WORK/merged"
+      pgo_add_gcda() {
+        local file="$1" name dest
+        name="$(basename "$file")"
+        dest="$PGO_WORK/merged/$name"
+        if [ ! -f "$dest" ]; then
+          cp "$file" "$dest"
+          return 0
+        fi
+        rm -rf "$PGO_WORK/tmp1" "$PGO_WORK/tmp2" "$PGO_WORK/tmp3"
+        mkdir -p "$PGO_WORK/tmp1" "$PGO_WORK/tmp2"
+        cp "$dest" "$PGO_WORK/tmp1/$name"
+        cp "$file" "$PGO_WORK/tmp2/$name"
+        "$GCOV_TOOL" merge "$PGO_WORK/tmp1" "$PGO_WORK/tmp2" -o "$PGO_WORK/tmp3" >/dev/null \
+          || return 1
+        cp "$PGO_WORK/tmp3/$name" "$dest"
+      }
+      pgo_count=0
+      while IFS= read -r -d '' found; do
+        pgo_add_gcda "$found" || { echo "!! gcov-tool merge failed for $found"; exit 1; }
+        pgo_count=$((pgo_count + 1))
+      done < <(find "$PGO_IN" -name '*.gcda' -not -path '*/raw/*' -print0)
+      pgo_archive=0
+      for archive in "$PGO_IN"/*.zip; do
+        pgo_archive=$((pgo_archive + 1))
+        extract="$PGO_WORK/raw/$pgo_archive"
+        mkdir -p "$extract"
+        python -m zipfile -e "$(cygpath -m "$archive" 2>/dev/null || echo "$archive")" \
+          "$(cygpath -m "$extract" 2>/dev/null || echo "$extract")"
+        while IFS= read -r -d '' found; do
+          pgo_add_gcda "$found" || { echo "!! gcov-tool merge failed for $found"; exit 1; }
+          pgo_count=$((pgo_count + 1))
+        done < <(find "$extract" -name '*.gcda' -print0)
+      done
+      shopt -u nullglob
+      [ "$pgo_count" -gt 0 ] || { echo "!! LIBERTY_PGO=use, but os/android/pgo has no .gcda or .zip files"; exit 1; }
+      echo "== PGO: merging $pgo_count .gcda recording file(s)"
+      PGO_HASH="$(
+        cd "$PGO_WORK/merged"
+        LC_ALL=C find . -maxdepth 1 -name '*.gcda' -print | LC_ALL=C sort | \
+          while IFS= read -r f; do sha1sum "$f"; done | sha1sum | cut -c1-12
+      )"
+      PGO_DIR="$PGO_WORK/liberty-$PGO_HASH"
+      mv "$PGO_WORK/merged" "$PGO_DIR"
+      rm -rf "$PGO_WORK/raw" "$PGO_WORK/tmp1" "$PGO_WORK/tmp2" "$PGO_WORK/tmp3"
+      PGO_VALUE="$(cygpath -m "$PGO_DIR" 2>/dev/null || echo "$PGO_DIR")"
+    else
+      for archive in "$PGO_IN"/*.zip; do
+        python -m zipfile -e "$(cygpath -m "$archive" 2>/dev/null || echo "$archive")" \
+          "$(cygpath -m "$PGO_WORK/raw" 2>/dev/null || echo "$PGO_WORK/raw")"
+      done
+      raws=("$PGO_IN"/*.profraw)
+      while IFS= read -r -d '' found; do raws+=("$found"); done \
+        < <(find "$PGO_WORK/raw" -name '*.profraw' -print0)
+      shopt -u nullglob
+      [ ${#raws[@]} -gt 0 ] || { echo "!! LIBERTY_PGO=use, but os/android/pgo has no .profraw or .zip files"; exit 1; }
+      echo "== PGO: merging ${#raws[@]} recording(s)"
+      "$NDK_BIN/llvm-profdata" merge -o "$PGO_WORK/merged.profdata" "${raws[@]}" \
+        || { echo "!! llvm-profdata merge failed"; exit 1; }
+      # The file name carries the profile's hash: a new profile changes the
+      # compile flags, so every object is rebuilt with it (clang does not track
+      # the .profdata file as a dependency).
+      PGO_HASH="$(sha1sum "$PGO_WORK/merged.profdata" | cut -c1-12)"
+      PGO_FILE="$PGO_WORK/liberty-$PGO_HASH.profdata"
+      mv -f "$PGO_WORK/merged.profdata" "$PGO_FILE"
+      PGO_VALUE="$(cygpath -m "$PGO_FILE" 2>/dev/null || echo "$PGO_FILE")"
+    fi
     ;;
   *) echo "unknown LIBERTY_PGO '$LIBERTY_PGO' (use off, generate or use)"; exit 1 ;;
 esac
@@ -80,20 +180,16 @@ if [ ! -f "$BUILD_DIR/build.ninja" ] || \
   cmake -S "$REPO" -B "$BUILD_DIR" -G Ninja \
     -DCMAKE_C_FLAGS="$CPU_FLAGS" \
     -DCMAKE_CXX_FLAGS="$CPU_FLAGS" \
-    -DCMAKE_TOOLCHAIN_FILE="$REPO/toolchains/android.cmake" \
-    -DANDROID_NDK="$ANDROID_NDK" \
-    -DANDROID_ABI=arm64-v8a \
-    -DANDROID_PLATFORM=android-28 \
-    -DANDROID_STL=c++_shared \
+    "${TOOLCHAIN_ARGS[@]}" \
     -DLIBERTY_RECOMP_TARGET_PLATFORM=android \
     -DLIBERTY_RECOMP_ANDROID_RUNTIME_ASSETS=ON \
     -DCMAKE_BUILD_TYPE="$BUILD_TYPE" \
     -DLIBERTY_ANDROID_PGO="$PGO_VALUE" \
     -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
     -DREXGLUE_ENABLE_TRACY=OFF \
-    -DGTA4_NATIVE_SPIRV_VAL="$(cygpath -m "$ANDROID_NDK/shader-tools/windows-x86_64/spirv-val.exe")" \
-    -DGTA4_NATIVE_GLSLANG_VALIDATOR="$(cygpath -m "$REPO/out/host-tools/glslang/bin/glslangValidator.exe")" \
-    -DGTA4_NATIVE_DXC_LIBRARY_PATH="$(cygpath -m "$REPO/out/host-tools/dxc/bin/x64")"
+    -DGTA4_NATIVE_SPIRV_VAL="$(hostpath "$HOST_SPIRV_VAL")" \
+    -DGTA4_NATIVE_GLSLANG_VALIDATOR="$(hostpath "$HOST_GLSLANG_VALIDATOR")" \
+    -DGTA4_NATIVE_DXC_LIBRARY_PATH="$(hostpath "$HOST_DXC_LIBRARY_PATH")"
 fi
 
 # Calls between unhooked recompiled functions bypass the weak sub_X aliases so
@@ -123,7 +219,7 @@ cmake --build "$BUILD_DIR" --target LibertyRecomp -- -j"$JOBS" || { echo "!! nat
 echo "== staging libraries"
 mkdir -p "$JNILIBS"
 # Only the engine's libraries; the driver proxy's come from build_driver_proxy.sh.
-rm -f "$JNILIBS"/libmain.so "$JNILIBS"/libliberty_install.so "$JNILIBS"/librexruntime.so "$JNILIBS"/librexgpu-*.so       "$JNILIBS"/libSDL3.so "$JNILIBS"/libc++_shared.so
+rm -f "$JNILIBS"/libmain.so "$JNILIBS"/libliberty_install.so "$JNILIBS"/librexruntime.so "$JNILIBS"/librexgpu-*.so       "$JNILIBS"/libSDL3.so "$JNILIBS"/libc++_shared.so "$JNILIBS"/libegcc.so "$JNILIBS"/libestdc++.so
 for so in "$BUILD_DIR"/glue/gta4-recomp/libmain.so \
           "$BUILD_DIR"/glue/gta4-recomp/libliberty_install.so "$REX_OUT_DIR"/librexruntime.so \
           "$REX_OUT_DIR"/librexgpu-*.so "$REX_OUT_DIR"/libSDL3.so; do
@@ -136,7 +232,15 @@ for so in "$BUILD_DIR"/glue/gta4-recomp/libmain.so \
     cp "$so" "$JNILIBS/"
   fi
 done
-cp "$NDK_SYSROOT_LIB/libc++_shared.so" "$JNILIBS/"
+if [ "$LIBERTY_TOOLCHAIN" = gcc ]; then
+  cp "$GCC_LIBDIR/libegcc.so" "$JNILIBS/"
+  case "${PINO_STATIC_RUNTIME:-true}" in
+    true|1|ON|on) ;;
+    *) cp "$GCC_LIBDIR/libestdc++.so" "$JNILIBS/" ;;
+  esac
+else
+  cp "$NDK_SYSROOT_LIB/libc++_shared.so" "$JNILIBS/"
+fi
 
 echo "== checks"
 # A hook added after the hooked list was taken must not be bypassed.
