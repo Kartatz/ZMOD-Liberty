@@ -201,18 +201,17 @@ inline std::optional<std::vector<uint32_t>> AddNativeColorOutputEpilogue(
 
   const uint32_t void_type = m.Type(spv::Op::OpTypeVoid, {});
   const uint32_t bool_type = m.Type(spv::Op::OpTypeBool, {});
-  const uint32_t uint_type = m.Type(spv::Op::OpTypeInt, {32, 0});
   const uint32_t ulong_type = m.Type(spv::Op::OpTypeInt, {64, 0});
   const uint32_t float_type = m.Type(spv::Op::OpTypeFloat, {32});
   const uint32_t vec4_type = m.Type(spv::Op::OpTypeVector, {float_type, 4});
   const uint32_t float_zero = m.Constant(float_type, {0});
-  const uint32_t index_two = m.Constant(uint_type, {2});
   const uint32_t push_ulong_ptr = m.Type(spv::Op::OpTypePointer,
       {uint32_t(spv::StorageClass::PushConstant), ulong_type});
   const uint32_t physical_vec4_ptr = m.Type(spv::Op::OpTypePointer,
       {uint32_t(spv::StorageClass::PhysicalStorageBuffer), vec4_type});
   Words annotations;
   const bool new_push = push_variable == 0;
+  uint32_t shared_address_member = 2;
   if (new_push) {
     const uint32_t structure = m.Type(spv::Op::OpTypeStruct, {ulong_type, ulong_type, ulong_type});
     push_type = m.Type(spv::Op::OpTypePointer,
@@ -229,15 +228,24 @@ inline std::optional<std::vector<uint32_t>> AddNativeColorOutputEpilogue(
     if (ptr.size() != 4 || ptr[3] >= bound) return fail("invalid-push-pointer");
     const uint32_t structure_id = ptr[3];
     const auto& structure = definitions[structure_id];
-    if (structure.size() < 5 || (structure[0] & 0xFFFF) != U(spv::Op::OpTypeStruct) ||
-        structure[4] != ulong_type) return fail("incompatible-shared-address-member");
-    bool offset_ok = false;
-    for (const auto& w : m.instructions)
-      if (w.size() == 5 && (w[0] & 0xFFFF) == U(spv::Op::OpMemberDecorate) &&
-          w[1] == structure_id && w[2] == 2 && w[3] == uint32_t(spv::Decoration::Offset))
-        offset_ok = w[4] == 16;
-    if (!offset_ok) return fail("incompatible-shared-address-offset");
+    if (structure.size() < 3 || (structure[0] & 0xFFFF) != U(spv::Op::OpTypeStruct))
+      return fail("incompatible-shared-address-member");
+    shared_address_member = UINT32_MAX;
+    bool offset_found = false;
+    for (const auto& w : m.instructions) {
+      if (w.size() != 5 || (w[0] & 0xFFFF) != U(spv::Op::OpMemberDecorate) ||
+          w[1] != structure_id || w[3] != uint32_t(spv::Decoration::Offset) || w[4] != 16)
+        continue;
+      offset_found = true;
+      const uint32_t member = w[2];
+      if (member + 2 >= structure.size() || structure[member + 2] != ulong_type) continue;
+      shared_address_member = member;
+    }
+    if (!offset_found) return fail("incompatible-shared-address-offset");
+    if (shared_address_member == UINT32_MAX) return fail("incompatible-shared-address-member");
   }
+  const uint32_t uint_type = m.Type(spv::Op::OpTypeInt, {32, 0});
+  const uint32_t shared_address_index = m.Constant(uint_type, {shared_address_member});
   const uint32_t wrapper = m.Id();
   const uint32_t function_type = m.Type(spv::Op::OpTypeFunction, {void_type});
   Words function;
@@ -247,7 +255,7 @@ inline std::optional<std::vector<uint32_t>> AddNativeColorOutputEpilogue(
   Emit(function, spv::Op::OpFunctionCall, {void_type, m.Id(), original_entry});
   const uint32_t address_pointer = m.Id(), address = m.Id();
   Emit(function, spv::Op::OpAccessChain,
-       {push_ulong_ptr, address_pointer, push_variable, index_two});
+       {push_ulong_ptr, address_pointer, push_variable, shared_address_index});
   Emit(function, spv::Op::OpLoad, {ulong_type, address, address_pointer});
   for (const auto& output : outputs) {
     const uint32_t n = output.components, ty = output.type;
